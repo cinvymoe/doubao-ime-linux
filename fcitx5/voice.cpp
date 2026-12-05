@@ -32,6 +32,7 @@ class Dictation final : public fcitx::AddonInstance,
         fcitx::TrackableObjectReference<fcitx::InputContext> field;
         std::chrono::steady_clock::time_point expires;
         bool preview = false;
+        std::string phase;
     };
     fcitx::Instance *instance;
     std::unique_ptr<Delivery> pending;
@@ -41,6 +42,8 @@ class Dictation final : public fcitx::AddonInstance,
     VoiceConfig config;
     fcitx::TrackableObjectReference<fcitx::InputContext> hotkeyField;
     std::unique_ptr<fcitx::EventSourceTime> holdTimer;
+    std::unique_ptr<fcitx::EventSourceTime> animationTimer;
+    size_t animationFrame = 0;
     bool altDown = false, holdStarted = false, chordUsed = false, spaceDown = false;
 
     static std::string contextId(fcitx::InputContext *field) {
@@ -133,9 +136,70 @@ class Dictation final : public fcitx::AddonInstance,
         field->updatePreedit();
         field->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
+    void clearAux(Delivery &delivery) {
+        auto *field = delivery.field.get();
+        if (!field) return;
+        field->inputPanel().setAuxUp(fcitx::Text());
+        field->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+    }
+    void updateAux(Delivery &delivery) {
+        auto *field = delivery.field.get();
+        if (!field || !field->hasFocus() || delivery.phase.empty()) return;
+        static const std::array<const char *, 8> wave{
+            "▁▂▃▄▅▆▇", "▂▃▄▅▆▇▆", "▃▄▅▆▇▆▅", "▄▅▆▇▆▅▄",
+            "▅▆▇▆▅▄▃", "▆▇▆▅▄▃▂", "▇▆▅▄▃▂▁", "▆▅▄▃▂▁▂",
+        };
+        static const std::array<const char *, 4> spinner{"◐", "◓", "◑", "◒"};
+        std::string text;
+        if (delivery.phase == "recording") {
+            text = std::string("●  正在聆听  ") + wave[animationFrame % wave.size()];
+        } else if (delivery.phase == "connecting") {
+            text = std::string(spinner[animationFrame % spinner.size()]) + "  正在连接语音…";
+        } else if (delivery.phase == "processing") {
+            text = std::string(spinner[animationFrame % spinner.size()]) + "  正在识别…";
+        } else if (delivery.phase == "organizing") {
+            text = std::string(spinner[animationFrame % spinner.size()]) + "  正在整理文字…";
+        } else {
+            return;
+        }
+        field->inputPanel().setAuxUp(fcitx::Text(text));
+        field->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+    }
+    void stopAnimation(Delivery &delivery) {
+        delivery.phase.clear();
+        if (animationTimer) {
+            animationTimer->setEnabled(false);
+            animationTimer.reset();
+        }
+        clearAux(delivery);
+    }
+    void setPhase(Delivery &delivery, const std::string &value) {
+        if (value.empty() || value == "idle") {
+            stopAnimation(delivery);
+            return;
+        }
+        if (value != "connecting" && value != "recording" &&
+            value != "processing" && value != "organizing") return;
+        delivery.phase = value;
+        animationFrame = 0;
+        updateAux(delivery);
+        if (!animationTimer) {
+            animationTimer = instance->eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + 120000, 0,
+                [this](fcitx::EventSourceTime *source, uint64_t) {
+                    if (!pending || pending->phase.empty()) return false;
+                    animationFrame++;
+                    updateAux(*pending);
+                    source->setNextInterval(120000);
+                    source->setOneShot();
+                    return true;
+                });
+        }
+    }
     void revoke(const std::string &reason) {
         auto previous = std::move(pending);
         if (previous) {
+            stopAnimation(*previous);
             clearPreview(*previous);
             invalidatedTo(previous->sender, previous->ticket, reason);
         }
@@ -221,6 +285,7 @@ public:
             [this](const std::string &name, const std::string &, const std::string &owner) {
                 if (owner.empty() && pending && pending->sender == name) revoke("owner-disconnected");
             });
+        setPhase(*pending, "connecting");
         return pending->ticket;
     }
     bool valid(const std::string &ticket) const {
@@ -230,6 +295,7 @@ public:
     bool cancel(const std::string &ticket) {
         if (!owned(ticket)) return false;
         auto delivery = std::move(pending);
+        stopAnimation(*delivery);
         clearPreview(*delivery);
         return true;
     }
@@ -246,10 +312,16 @@ public:
         field->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
         return true;
     }
+    bool phase(const std::string &ticket, const std::string &value) {
+        if (!owned(ticket)) return false;
+        setPhase(*pending, value);
+        return true;
+    }
     bool commit(const std::string &ticket, const std::string &text) {
         if (!owned(ticket)) return false;
         bool accepted = valid(ticket) && !text.empty() && safeText(text, true);
         auto delivery = std::move(pending);
+        stopAnimation(*delivery);
         clearPreview(*delivery);
         if (accepted) {
             auto *field = delivery->field.get();
@@ -267,6 +339,7 @@ public:
     FCITX_OBJECT_VTABLE_METHOD(valid, "Valid", "s", "b");
     FCITX_OBJECT_VTABLE_METHOD(cancel, "Cancel", "s", "b");
     FCITX_OBJECT_VTABLE_METHOD(preview, "Preview", "ss", "b");
+    FCITX_OBJECT_VTABLE_METHOD(phase, "Phase", "ss", "b");
     FCITX_OBJECT_VTABLE_METHOD(commit, "Commit", "ss", "b");
     FCITX_OBJECT_VTABLE_SIGNAL(invalidated, "Invalidated", "ss");
     FCITX_OBJECT_VTABLE_SIGNAL(shortcut, "Shortcut", "ss");

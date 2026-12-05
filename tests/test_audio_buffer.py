@@ -25,6 +25,8 @@ class Process:
             self.emit({'type':'final_timestamps','text':'早开口','utterance_final':False})
             self.emit({'type':'final','text':'早开口','utterance_final':True})
             self.emit({'type':'closed'});self.close(0)
+        elif event['type']=='cancel':
+            self.emit({'type':'closed'});self.close(-15)
 
     async def drain(self): pass
 
@@ -71,7 +73,8 @@ class BufferedAudio(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(self.recording.wait(),2)
             self.session.cancel.set()
             outcome=await asyncio.wait_for(task,2)
-        self.assertIsNone(outcome['text']);self.assertEqual(self.provider.sent,[])
+        self.assertIsNone(outcome['text'])
+        self.assertEqual([e['type'] for e in self.provider.sent],['cancel'])
         self.assertIsNotNone(self.provider.returncode);self.assertIsNotNone(self.capture.returncode)
 
     async def test_connection_buffer_is_bounded(self):
@@ -97,6 +100,14 @@ class BufferedAudio(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome['error_category'],'timeout')
         self.assertEqual(outcome['provider_events'],['error'])
         self.assertNotIn('private-secret',json.dumps(outcome))
+
+    async def test_quota_error_is_classified_without_exposing_session_key(self):
+        self.provider.emit({'type':'error','message':'concurrency quota exceeded: key:original.sami.ASR_private:new,value:5'})
+        with patch('audio.asyncio.create_subprocess_exec',side_effect=self.spawn):
+            outcome=await asyncio.wait_for(self.session.run(),2)
+        self.assertEqual(outcome['error_category'],'quota')
+        self.assertEqual(outcome['provider_events'],['error'])
+        self.assertNotIn('ASR_private',json.dumps(outcome))
 
     async def test_streaming_revisions_preview_without_promoting_partial_to_final(self):
         events=[]

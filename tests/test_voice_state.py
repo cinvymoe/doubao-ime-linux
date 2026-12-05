@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 import threading
+import time
 import unittest
 from unittest.mock import patch
 from gi.repository import GLib
@@ -42,20 +43,47 @@ class Results(unittest.TestCase):
         self.assertIsNone(r.accepted(0,True,False))
 
 
+class Notifications(unittest.TestCase):
+    def bridge(self, policy):
+        b=Bridge.__new__(Bridge)
+        b.quiet=policy=='none';b.notifications=policy
+        return b
+
+    def test_errors_only_filters_routine_messages(self):
+        calls=[]
+        with patch('daemon.subprocess.Popen', side_effect=lambda *args, **kwargs: calls.append(args)):
+            self.bridge('errors').notify('正在连接…')
+            self.bridge('errors').notify('识别失败', error=True)
+        self.assertEqual(len(calls),1)
+        self.assertIn('识别失败', calls[0][0])
+
+    def test_none_disables_all_messages(self):
+        calls=[]
+        with patch('daemon.subprocess.Popen', side_effect=lambda *args, **kwargs: calls.append(args)):
+            self.bridge('none').notify('识别失败', error=True)
+        self.assertEqual(calls,[])
+
+
 class Coordinator(unittest.TestCase):
     def setUp(self):
         self.b=Bridge.__new__(Bridge)
         self.b.generation=4; self.b.phase='processing';self.b.token='token';self.b.last=None
+        self.b.cooldown_until=0;self.b.quota_strikes=0
         self.b.session=type('Session',(),{'cancel':threading.Event(),'stop':threading.Event()})()
         self.b.hold_generation=None
         self.calls=[]
         self.b.fcitx=lambda *args: self.calls.append(args) or True
-        self.b.notify=lambda *args: None
+        self.b.notify=lambda *args, **kwargs: None
 
     def test_commit_once(self):
         self.b.event(4,'done',{'text':'测试'})
         self.b.event(4,'done',{'text':'测试'})
         self.assertEqual([x for x in self.calls if x[0]=='Commit'],[('Commit','token','测试')])
+
+    def test_quota_error_sets_cooldown(self):
+        self.b.event(4,'done',{'error_category':'quota','error':'quota','text':None})
+        self.assertEqual(self.b.quota_strikes,1)
+        self.assertGreater(self.b.cooldown_until,time.monotonic()+50)
 
     def test_cancel_before_late_result(self):
         self.b.cancel('focus-out')
@@ -65,7 +93,7 @@ class Coordinator(unittest.TestCase):
 
     def test_typing_reports_reason_and_rejects_late_result(self):
         notices=[]
-        self.b.notify=notices.append
+        self.b.notify=lambda *args, **kwargs: notices.append(args[0])
         self.b.invalidated(None,None,None,None,None,
                            GLib.Variant('(ss)',('token','typing')))
         self.b.event(4,'done',{'text':'测试'})
@@ -101,7 +129,7 @@ class Coordinator(unittest.TestCase):
     def test_error_after_preview_clears_ticket_without_commit(self):
         self.b.event(4,'preview',{'text':'未确认'})
         self.b.event(4,'done',{'error':'provider-or-capture-error','text':None})
-        self.assertEqual(self.calls,[('Preview','token','未确认'),('Cancel','token')])
+        self.assertEqual(self.calls,[('Preview','token','未确认'),('Phase','token','idle'),('Cancel','token')])
         self.assertEqual(self.b.phase,'idle')
 
     def test_recording_result_does_not_commit_without_stop(self):

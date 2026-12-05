@@ -111,6 +111,7 @@ class Session:
             for category, words in (
                 ('timeout', ('timeout', 'timed out')),
                 ('connection', ('connection', 'websocket', 'handshake')),
+                ('quota', ('concurrency quota', 'quota exceeded', 'too many concurrent')),
                 ('authentication', ('unauthorized', 'forbidden', 'credential', 'token')),
                 ('no-speech', ('no speech', 'empty audio', 'no valid audio')),
             ):
@@ -181,6 +182,23 @@ class Session:
                     process.kill()
                     await process.wait()
 
+        async def settle_cancel():
+            # Ask the adapter to close the websocket before we reap it. A
+            # SIGTERM can leave the server-side session counted until its
+            # timeout, which exhausts the cloud concurrency quota after a few
+            # cancelled/retried dictations.
+            if not self.cancel.is_set() or provider.returncode is not None:
+                return
+            try:
+                provider.stdin.write(b'{"type":"cancel"}\n')
+                await asyncio.wait_for(provider.stdin.drain(), 1)
+            except (BrokenPipeError, ConnectionError, OSError, asyncio.TimeoutError):
+                pass
+            try:
+                await asyncio.wait_for(provider.wait(), 2)
+            except asyncio.TimeoutError:
+                pass
+
         readers = [asyncio.create_task(output()), asyncio.create_task(errors())]
         finished = False
         try:
@@ -214,6 +232,7 @@ class Session:
                     result.error = True
                     break
                 await asyncio.sleep(0.05)
+            await settle_cancel()
             if provider.returncode is None:
                 await terminate(provider)
             await asyncio.gather(*readers)
@@ -224,6 +243,7 @@ class Session:
                     'provider_events': provider_events, 'error_category': error_category}
         finally:
             await terminate(capture)
+            await settle_cancel()
             await terminate(provider)
             if feed_task:
                 feed_task.cancel()

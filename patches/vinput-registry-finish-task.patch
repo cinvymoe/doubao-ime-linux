@@ -1,0 +1,44 @@
+diff --git a/resources/providers/doubaoime/streaming/entry.py b/resources/providers/doubaoime/streaming/entry.py
+index b2713df..5feb38c 100644
+--- a/resources/providers/doubaoime/streaming/entry.py
++++ b/resources/providers/doubaoime/streaming/entry.py
+@@ -976,6 +976,18 @@ def build_finish_session(request_id: str, token: str) -> bytes:
+     return bytes(payload)
+ 
+ 
++def build_finish_task(request_id: str, token: str) -> bytes:
++    # The official client sends FinishTask after SessionFinished to release
++    # the server-side task. Without it the task can keep occupying the
++    # per-device concurrency slot until the server times it out.
++    payload = bytearray()
++    payload.extend(encode_field_string(2, token))
++    payload.extend(encode_field_string(3, "ASR"))
++    payload.extend(encode_field_string(5, "FinishTask"))
++    payload.extend(encode_field_string(8, request_id))
++    return bytes(payload)
++
++
+ def build_asr_request(
+     audio_data: bytes,
+     request_id: str,
+@@ -1124,7 +1136,7 @@ def handle_server_message(message: bytes, state: SessionState, request_id: str)
+             write_stdout({"type": "session_started", "session_id": request_id})
+             state.session_started = True
+         return
+-    if message_type == "SessionFinished":
++    if message_type in {"SessionFinished", "TaskFinished"}:
+         state.finished = True
+         return
+     if message_type in {"TaskFailed", "SessionFailed"}:
+@@ -1372,6 +1384,11 @@ def run() -> int:
+                 pass
+         if finish_requested and not stop_event.is_set():
+             thread.join(timeout=finish_grace_secs)
++        if state.session_started:
++            try:
++                client.send_binary(build_finish_task(request_id, token))
++            except Exception:
++                pass
+         stop_event.set()
+         try:
+             client.close()

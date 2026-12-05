@@ -75,7 +75,7 @@ systemctl --user enable --now doubao-keyboard.service
 重新启动 Fcitx 5，在 Fcitx 配置工具中添加「豆包 / Doubao」。安装脚本不自动重启
 Fcitx，不更改默认输入法，不修改桌面快捷键，遇到已有同名文件会停止。
 
-- 键盘：空格或数字选词，`-` 上一页、`=` 下一页，Esc 取消；中英文切换由 Fcitx 配置管理。
+- 键盘：空格或数字选词，`-` 上一页、`=` 下一页，Esc 取消；中文模式输入英文后按 Shift 会提交英文并切到 Fcitx 英文键盘，`Ctrl+Shift` 可切回豆包。
 - 设置：安装时带上 `--settings`，切换到豆包后，可从 Waybar 等托盘中的 Fcitx 菜单点击「豆包设置」（需要 `gio`）。
 - 设置：应用菜单打开「豆包输入法设置（官方）」或运行 `doubao-settings`；**关闭窗口后应用键盘变更**。
   原生设置仅部分适配：全拼、繁简、小鹤双拼、自然码和 86 五笔已有验证；翻页键、候选数量及排列由 Linux 桥接代码控制，Windows 外观和语音设置未映射。完整范围见[设置说明](docs/settings.md)。

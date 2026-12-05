@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Send FinishTask after FinishSession so the server-side ASR task is released instead of occupying a concurrency slot until timeout.
+- Add a local macOS-protocol ASR fallback that uses raw PCM and FinishTask; keep the Android adapter available as a patched backup.
+- Detect cloud ASR concurrency-quota errors, report them clearly, and enforce a cooldown before the next dictation.
+- Commit pending Latin text on Shift, switch to the English keyboard, and restore Chinese mode when returning to Doubao.
+- Add an in-input voice dictation animation for connecting, listening, recognizing and organizing states.
 - Send original transcripts directly to official text organization by default.
 - Make the optional local rewrite and semantic-check layer configurable with `organize_local_cleanup` or `DOUBAO_ORGANIZE_LOCAL_CLEANUP`; expose it in voice status.
 - Add reproducible official-only versus local-rules comparison modes and document heuristic limitations.

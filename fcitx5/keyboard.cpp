@@ -8,6 +8,7 @@
 #include <fcitx/instance.h>
 #include <fcitx/statusarea.h>
 #include <fcitx/userinterface.h>
+#include <fcitx-utils/handlertable.h>
 #include <fcitx-utils/misc.h>
 #include <fcitx-utils/standardpath.h>
 #include <fcitx-utils/utf8.h>
@@ -24,6 +25,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_set>
+#include <vector>
 
 struct Reply { int result=0, cursor=0, selected=0; std::string preedit, commit; std::vector<std::string> candidates; };
 
@@ -94,6 +96,15 @@ public:
                 fcitx::StandardPath::Type::Data, "applications/doubao-settings.desktop");
             if(!desktop.empty())fcitx::startProcess({"gio", "launch", desktop});
         });
+        // Fcitx does not deliver modifier-only key events to keyEvent(). Watch
+        // them one phase earlier so the engine sees Shift down/up and can
+        // commit the pending Latin composition when Shift is released.
+        listeners_.emplace_back(instance_->watchEvent(
+            fcitx::EventType::InputContextKeyEvent,
+            fcitx::EventWatcherPhase::PreInputMethod,
+            [this](fcitx::Event &event) {
+                observeShift(static_cast<fcitx::KeyEvent &>(event));
+            }));
     }
     void activate(const fcitx::InputMethodEntry &,fcitx::InputContextEvent &event)override {
         if(!fcitx::StandardPath::global().locate(fcitx::StandardPath::Type::Data,
@@ -104,6 +115,13 @@ public:
         target_=event.inputContext()->watch();
         if(sensitive(target_.get()))return;
         transact(event.inputContext(),"F");
+        if(englishSwitched_){
+            // Shift-commit moved us to keyboard-us while the engine was in its
+            // own English mode. Toggle it back before Chinese input resumes.
+            transact(event.inputContext(),"K 160 0");
+            transact(event.inputContext(),"K 160 1");
+            englishSwitched_=false;
+        }
     }
     void reset(const fcitx::InputMethodEntry &,fcitx::InputContextEvent &event)override {
         if(target_.get()==event.inputContext()){try{request("R");}catch(...){}target_.unwatch();}
@@ -112,6 +130,25 @@ public:
     void choose(fcitx::InputContext *ic,int index,unsigned generation){
         if(ic!=target_.get()||generation!=generation_||!ic->hasFocus()||sensitive(ic))return;
         transact(ic,"S "+std::to_string(index));
+    }
+    void observeShift(fcitx::KeyEvent &event){
+        auto sym=event.rawKey().sym();
+        if(sym!=FcitxKey_Shift_L&&sym!=FcitxKey_Shift_R)return;
+        auto *ic=event.inputContext();
+        if(!ic||ic!=target_.get()||sensitive(ic))return;
+        bool hadPreedit=!ic->inputPanel().preedit().toString().empty()||
+                        !ic->inputPanel().clientPreedit().toString().empty();
+        if(!hadPreedit)return;
+        unsigned vk=sym==FcitxKey_Shift_L?160:161;
+        bool handled=transact(ic,"K "+std::to_string(vk)+" "+(event.isRelease()?"1":"0"));
+        // A Shift release with a pending Latin composition commits it. Move
+        // to Fcitx's English keyboard so the next letters are not swallowed by
+        // the engine's own English mode, which does not return commit events
+        // through the RPC bridge.
+        if(hadPreedit&&handled&&event.isRelease()){
+            englishSwitched_=true;
+            instance_->setCurrentInputMethod(ic,"keyboard-us",false);
+        }
     }
     void keyEvent(const fcitx::InputMethodEntry &,fcitx::KeyEvent &event)override {
         // Paging is handled locally. Consume its matching release as well:
@@ -177,8 +214,13 @@ public:
         case FcitxKey_parenleft:vk='9';break;case FcitxKey_parenright:vk='0';break;
         default:return;
         }
-        if(event.rawKey().states().test(fcitx::KeyState::Shift))vk|=0x1000;
-        if(event.rawKey().states().test(fcitx::KeyState::CapsLock))vk|=0x2000;
+        // Modifier keys use their own VK. Packing Shift/CapsLock state into a
+        // Shift release makes the engine miss the release (and the pending
+        // Latin text is lost). Letters and punctuation still carry the bits.
+        const bool modifierKey = sym == FcitxKey_Shift_L || sym == FcitxKey_Shift_R ||
+                                 sym == FcitxKey_Caps_Lock;
+        if(!modifierKey && event.rawKey().states().test(fcitx::KeyState::Shift))vk|=0x1000;
+        if(!modifierKey && event.rawKey().states().test(fcitx::KeyState::CapsLock))vk|=0x2000;
         if(sym==FcitxKey_Caps_Lock&&!event.isRelease())vk^=0x2000;
         if(transact(ic,"K "+std::to_string(vk)+" "+(event.isRelease()?"1":"0")))event.filterAndAccept();
     }
@@ -216,7 +258,9 @@ private:
     fcitx::Instance *instance_;
     fcitx::SimpleAction settingsAction_;
     fcitx::ScopedConnection settingsConnection_;
+    std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>> listeners_;
     fcitx::TrackableObjectReference<fcitx::InputContext> target_;
+    bool englishSwitched_=false;
     unsigned generation_=0;
     std::unordered_set<unsigned> pagingKeys_;
 };

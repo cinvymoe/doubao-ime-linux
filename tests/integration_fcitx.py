@@ -131,6 +131,18 @@ def sequence():
     for char in 'nihao':key(ord(char));yield 150
     key(32);yield 400
     check(('fixture' if args.mock_engine else 'official')+' keyboard commits into GTK',fields[0].get_text()=='你好')
+    if not args.mock_engine:
+        fields[0].set_text('')
+        for char in 'hello':key(ord(char));yield 100
+        edge(0xffe1,True);yield 50;edge(0xffe1,False);yield 500
+        check('Shift commits pending Latin text',fields[0].get_text()=='hello')
+        check('Shift switches to English keyboard',
+              subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()=='keyboard-us')
+        fields[0].set_text('')
+        for char in 'world':key(ord(char));yield 100
+        check('English continues after Shift',fields[0].get_text()=='world')
+        subprocess.run(['fcitx5-remote','-s','doubao'],check=True);yield 250
+        fields[0].set_text('你好');fields[0].set_position(-1)
     if args.mock_engine:
         fields[0].set_text('')
         for char in 'nihao':key(ord(char));yield 100
