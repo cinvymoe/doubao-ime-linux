@@ -36,9 +36,17 @@ def response(timeout=1):
     line,_,rest=pending.partition(b'\n');pending[:]=rest
     return json.loads(line)
 
+engine_english=False
+EMPTY_PAYLOAD={'result':0,'cursor':0,'selected':0,'has_prev':0,'has_next':0,
+               'preedit':'','candidates':'','commit':''}
+
 def transact(command):
+    global engine_english
     host.stdin.write((command+'\n').encode());host.stdin.flush()
-    return response()
+    payload=response()
+    if command in ('K 160 1','K 161 1') and payload.get('commit'):
+        engine_english=True
+    return payload
 
 server=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
 running=True
@@ -75,8 +83,16 @@ try:
             except (UnicodeDecodeError,TimeoutError,ConnectionError):
                 continue
             import re
-            if not re.fullmatch(r'(F|R|K (?:[0-9]{1,5}) [01]|S (?:[0-9]{1,2}))',text):continue
-            payload=transact(text)
+            if not re.fullmatch(r'(F|R|C|K (?:[0-9]{1,5}) [01]|S (?:[0-9]{1,2}))',text):continue
+            if text == 'C':
+                if engine_english:
+                    transact('K 160 0')
+                    payload=transact('K 160 1')
+                    engine_english=False
+                else:
+                    payload=dict(EMPTY_PAYLOAD)
+            else:
+                payload=transact(text)
             try:client.sendall((json.dumps(payload,ensure_ascii=False)+'\n').encode())
             except (BrokenPipeError,ConnectionResetError):
                 # A timed-out frontend must never receive a stale commit later.

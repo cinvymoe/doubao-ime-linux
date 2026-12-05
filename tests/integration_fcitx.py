@@ -141,7 +141,21 @@ def sequence():
         fields[0].set_text('')
         for char in 'world':key(ord(char));yield 100
         check('English continues after Shift',fields[0].get_text()=='world')
-        subprocess.run(['fcitx5-remote','-s','doubao'],check=True);yield 250
+        check('Shift returns from English keyboard to Doubao',
+              subprocess.run(['fcitx5-remote','-s','keyboard-us'],check=True).returncode==0);yield 250
+        fields[0].set_text('')
+        edge(0xffe1,True);yield 50;key(ord('a'));yield 100;edge(0xffe1,False);yield 300
+        check('Shift+letter stays in English keyboard',
+              subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()=='keyboard-us'
+              and fields[0].get_text()=='A')
+        fields[0].set_text('')
+        edge(0xffe1,True);yield 50;edge(0xffe1,False);yield 400
+        check('English keyboard Shift switches back to Doubao',
+              subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()=='doubao')
+        fields[0].grab_focus();yield 300
+        for char in 'nihao':key(ord(char));yield 150
+        key(32);yield 400
+        check('Chinese input works after returning via Shift',fields[0].get_text()=='你好')
         fields[0].set_text('你好');fields[0].set_position(-1)
     if args.mock_engine:
         fields[0].set_text('')
@@ -280,8 +294,10 @@ def sequence():
     check('preview remains while final recognition is pending',bridge.phase=='processing' and preedits[0]=='语音预览' and not fields[0].get_text())
     yield 240
     check('releasing Right Alt commits once',bridge.phase=='idle' and fields[0].get_text()=='语音测试')
+    yield from wait_for(lambda:bridge.phase=='idle','voice session idle before next toggle',timeout=4)
     fields[0].set_text('')
-    edge(alt,True);key(space);edge(alt,False);yield 350
+    yield 150
+    edge(alt,True);yield 200;key(space);edge(alt,False);yield 350
     check('Right Alt Space starts hands-free recording',bridge.phase=='recording' and not fields[0].get_text())
     check('hands-free recording displays preview',preedits[0]=='语音预览')
     edge(alt,True);key(space);edge(alt,False);yield 300
