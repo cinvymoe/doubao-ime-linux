@@ -33,6 +33,8 @@ RVA `0xe8d3` 起用 `GetTickCount64() * 1000` 生成微秒时间；RVA `0xdaf0` 
 
 观察到 KeyDown 返回 0 为未消费、1 为已处理、3 为发生提交；负值按错误处理。提交文本通过 `GetCommitTextUtf8()` 取出，随后应为空，避免重复提交。
 
+`RpcPipe_GetInputState` 的 kind `1` 返回引擎自身的中英文状态：`1` 为中文，`0` 为英文，Shift 可翻转。英文状态下引擎走 Windows TSF 的透传路径，`GetCommitTextUtf8` 和 `GetInlineCommitTextUtf8` 都不会返回字母，因此 Linux 端不能把英文输入交给引擎，否则按键会被吞掉。桥接层改为：引擎始终保持中文，Shift 只切换 Fcitx 附加组件里的本地英文标志；英文模式下的可见字符由附加组件直接提交。`C` 命令用 kind `1` 查询真实状态，只有引擎确实为英文时才发送 Shift 复位。
+
 ## 2026-10-16：0.9.2.7 本机验证
 
 新版 `rpc.dll` SHA-256：`e3ee88527bf6bd38156e86b93413ca004a829809ad51f064a42db44814e9a5d5`。上表保留的是原 0.9.0.0 校验值。

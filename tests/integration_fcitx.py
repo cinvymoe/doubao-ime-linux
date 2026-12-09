@@ -52,6 +52,9 @@ ims=area/'data/fcitx5/inputmethod';ims.mkdir(parents=True)
 config=area/'config/fcitx5';config.mkdir(parents=True)
 (config/'conf').mkdir()
 (config/'conf/doubaovoice.conf').write_text('EnableHotkeys=True\nHoldThresholdMs=250\n')
+# Fcitx binds AltTriggerKeys to Shift_L by default, which switches to the
+# first input method before the Doubao addon sees a bare Shift tap.
+(config/'config').write_text('[Hotkey]\nAltTriggerKeys=\n')
 (config/'profile').write_text('[Groups/0]\nName=Default\nDefault Layout=us\nDefaultIM=doubao\n\n'
     '[Groups/0/Items/0]\nName=keyboard-us\nLayout=\n\n[Groups/0/Items/1]\nName=doubao\nLayout=\n\n'
     '[GroupOrder]\n0=Default\n')
@@ -136,37 +139,43 @@ def sequence():
         for char in 'hello':key(ord(char));yield 100
         edge(0xffe1,True);yield 50;edge(0xffe1,False);yield 500
         check('Shift commits pending Latin text',fields[0].get_text()=='hello')
-        check('Shift switches to English keyboard',
-              subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()=='keyboard-us')
+        current_im=subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()
+        print('IM after Shift commit:',repr(current_im),flush=True)
+        check('Shift keeps the Doubao input method',current_im=='doubao')
         fields[0].set_text('')
         for char in 'world':key(ord(char));yield 100
-        check('English continues after Shift',fields[0].get_text()=='world')
-        check('Shift returns from English keyboard to Doubao',
-              subprocess.run(['fcitx5-remote','-s','keyboard-us'],check=True).returncode==0);yield 250
+        check('English continues inside Doubao',fields[0].get_text()=='world')
         fields[0].set_text('')
         edge(0xffe1,True);yield 50;key(ord('a'));yield 100;edge(0xffe1,False);yield 300
-        check('Shift+letter stays in English keyboard',
-              subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()=='keyboard-us'
+        check('Shift+letter stays uppercase in Doubao English',
+              subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()=='doubao'
               and fields[0].get_text()=='A')
         fields[0].set_text('')
         edge(0xffe1,True);yield 50;edge(0xffe1,False);yield 400
-        check('English keyboard Shift switches back to Doubao',
+        check('bare Shift returns Doubao to Chinese',
               subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()=='doubao')
         fields[0].grab_focus();yield 300
         for char in 'nihao':key(ord(char));yield 150
         key(32);yield 400
-        check('Chinese input works after returning via Shift',fields[0].get_text()=='你好')
-        # The bar/hotkey path must repair the engine too, not just Shift-tap.
+        check('Chinese input works after switching back',fields[0].get_text()=='你好')
+        # Reactivating Doubao must reset a leftover English mode.
         fields[0].set_text('')
-        for char in 'hello':key(ord(char));yield 100
-        edge(0xffe1,True);yield 50;edge(0xffe1,False);yield 500
-        check('engine is English behind the English keyboard',
-              subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()=='keyboard-us')
+        edge(0xffe1,True);yield 50;edge(0xffe1,False);yield 300
+        subprocess.run(['fcitx5-remote','-s','keyboard-us'],check=True);yield 250
         subprocess.run(['fcitx5-remote','-s','doubao'],check=True);yield 400
         fields[0].grab_focus();yield 200
         for char in 'nihao':key(ord(char));yield 150
         key(32);yield 400
-        check('switching back with the hotkey restores Chinese',fields[0].get_text()=='你好')
+        check('reactivating Doubao restores Chinese',fields[0].get_text()=='你好')
+        # Manually choosing the English keyboard still returns on a Shift tap.
+        fields[0].set_text('')
+        subprocess.run(['fcitx5-remote','-s','keyboard-us'],check=True);yield 250
+        fields[0].grab_focus();yield 200
+        for char in 'world':key(ord(char));yield 100
+        check('manual English keyboard types normally',fields[0].get_text()=='world')
+        edge(0xffe1,True);yield 50;edge(0xffe1,False);yield 400
+        check('manual English keyboard Shift returns to Doubao',
+              subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()=='doubao')
         fields[0].set_text('你好');fields[0].set_position(-1)
     if args.mock_engine:
         fields[0].set_text('')

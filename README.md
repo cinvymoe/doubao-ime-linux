@@ -91,8 +91,12 @@ shortcuts. It refuses to overwrite existing files with the same names.
 
 - **Settings:** when installed with `--settings`, select Doubao and open “豆包设置” from the Fcitx tray menu in Waybar or another panel (requires `gio`).
 - **Keyboard:** select with Space or a number, use `-` for the previous page and `=` for the next page, and
-  cancel with Escape. Typing Latin in Chinese mode and pressing Shift commits it and
-  switches to the English keyboard; use `Ctrl+Shift` to return.
+  cancel with Escape. A bare Shift tap toggles Doubao's internal Chinese/English mode
+  without switching input methods; typing Latin in Chinese mode and pressing Shift
+  commits it and enters English mode. Manually selecting the English keyboard still
+  returns to Doubao on a bare Shift tap. Set Fcitx's global `AltTriggerKeys` to
+  empty; otherwise Fcitx switches to the English keyboard before Doubao sees
+  Shift.
 - **Settings:** run `doubao-settings` or open the Doubao settings application
   menu entry. **Keyboard changes apply when the window closes.**
   Only part of the native settings UI is supported: full pinyin, simplified/traditional

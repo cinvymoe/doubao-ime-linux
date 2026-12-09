@@ -88,6 +88,10 @@ private:Engine *engine_;int index_;unsigned generation_;
 class Engine final:public fcitx::InputMethodEngine {
 public:
     explicit Engine(fcitx::Instance *instance):instance_(instance){
+        modeAction_.setShortText("中");
+        modeAction_.setLongText("豆包：中文（Shift 切换）");
+        modeConnection_=modeAction_.connect<fcitx::SimpleAction::Activated>(
+            [this](fcitx::InputContext *ic){if(ic)setEnglish(!english_,ic,true);});
         settingsAction_.setShortText("豆包设置");
         settingsAction_.setIcon("doubao-ime-linux");
         settingsAction_.registerAction("doubao-settings", &instance_->userInterfaceManager());
@@ -112,18 +116,24 @@ public:
             event.inputContext()->statusArea().addAction(fcitx::StatusGroup::InputMethod, &settingsAction_);
             event.inputContext()->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
         }
+        event.inputContext()->statusArea().addAction(fcitx::StatusGroup::InputMethod, &modeAction_);
         target_=event.inputContext()->watch();
         if(sensitive(target_.get()))return;
         transact(event.inputContext(),"F");
-        // The broker remembers whether the engine was left in English mode.
-        // C is a no-op when it is already Chinese, so switching input methods
-        // can never blindly toggle the engine into the wrong mode.
-        try{request("C");}catch(const std::exception &){}
+        // Start a fresh context in Chinese. C asks the engine for its real
+        // mode and only sends Shift when it was left in English.
+        setEnglish(false,event.inputContext(),true);
     }
     void reset(const fcitx::InputMethodEntry &,fcitx::InputContextEvent &event)override {
         if(target_.get()==event.inputContext()){try{request("R");}catch(...){}target_.unwatch();}
-        shiftDown_=shiftUsed_=false;
+        shiftDown_=shiftUsed_=shiftForwarded_=false;
+        setEnglish(false,event.inputContext(),false);
         clear(event.inputContext());
+    }
+    void deactivate(const fcitx::InputMethodEntry &,fcitx::InputContextEvent &event)override {
+        if(target_.get()==event.inputContext()){try{request("R");}catch(...){}target_.unwatch();}
+        shiftDown_=shiftUsed_=shiftForwarded_=false;
+        setEnglish(false,nullptr,false);
     }
     void choose(fcitx::InputContext *ic,int index,unsigned generation){
         if(ic!=target_.get()||generation!=generation_||!ic->hasFocus()||sensitive(ic))return;
@@ -131,28 +141,41 @@ public:
     }
     void observeShift(fcitx::KeyEvent &event){
         auto sym=event.rawKey().sym();
+        bool shift=sym==FcitxKey_Shift_L||sym==FcitxKey_Shift_R;
         // Remember whether Shift was used with another key (uppercase or a
         // shortcut). Only a bare Shift tap switches language.
-        if(shiftDown_&&!event.isRelease()&&sym!=FcitxKey_Shift_L&&
-           sym!=FcitxKey_Shift_R&&!event.key().isModifier())shiftUsed_=true;
-        if(sym!=FcitxKey_Shift_L&&sym!=FcitxKey_Shift_R)return;
+        if(shiftDown_&&!event.isRelease()&&!shift&&!event.key().isModifier())shiftUsed_=true;
+        if(!shift)return;
         auto *ic=event.inputContext();
         if(!ic||sensitive(ic))return;
-        // In Doubao mode a Shift release with a pending Latin composition
-        // commits it and moves to the English keyboard.
-        if(target_.get()==ic&&instance_->inputMethod(ic)=="doubao"){
+        bool doubao=instance_->inputMethod(ic)=="doubao";
+        if(doubao){
+            unsigned vk=sym==FcitxKey_Shift_L?160:161;
             bool hadPreedit=!ic->inputPanel().preedit().toString().empty()||
                             !ic->inputPanel().clientPreedit().toString().empty();
-            if(!hadPreedit)return;
-            unsigned vk=sym==FcitxKey_Shift_L?160:161;
-            bool handled=transact(ic,"K "+std::to_string(vk)+" "+(event.isRelease()?"1":"0"));
-            // A Shift release with a pending Latin composition commits it. Move
-            // to Fcitx's English keyboard so the next letters are not swallowed by
-            // the engine's own English mode, which does not return commit events
-            // through the RPC bridge.
-            if(hadPreedit&&handled&&event.isRelease()){
-                instance_->setCurrentInputMethod(ic,"keyboard-us",false);
+            if(!event.isRelease()){
+                shiftDown_=true;shiftUsed_=false;
+                // With a pending composition, feed Shift down so the engine
+                // sees the real modifier state.
+                if(hadPreedit){
+                    shiftForwarded_=true;
+                    try{transact(ic,"K "+std::to_string(vk)+" 0");}catch(...){}
+                }
+                return;
             }
+            bool tap=shiftDown_&&!shiftUsed_;
+            shiftDown_=shiftUsed_=false;
+            bool forwarded=shiftForwarded_;
+            shiftForwarded_=false;
+            if(forwarded||hadPreedit){
+                bool handled=false;
+                try{handled=transact(ic,"K "+std::to_string(vk)+" 1");}catch(...){}
+                // Shift commits the pending Latin composition, then the local
+                // mode becomes English without leaving the Doubao input method.
+                if(handled)setEnglish(true,ic,true);
+                return;
+            }
+            if(tap)setEnglish(!english_,ic,true);
             return;
         }
         // English-keyboard mode: a bare Shift tap toggles back to Doubao.
@@ -184,6 +207,23 @@ public:
             return;
         }
         if(target_.get()!=ic){target_=ic->watch();transact(ic,"F");if(target_.get()!=ic)return;}
+        // Doubao English mode is local: the engine stays Chinese, so English
+        // text is committed here instead of being swallowed by the engine's
+        // silent Windows passthrough mode.
+        if(english_){
+            if(event.isRelease()){
+                if(englishKeys_.erase(keycode)){event.filterAndAccept();return;}
+                return;
+            }
+            if(event.key().isModifier())return;
+            auto sym=event.rawKey().sym();auto unicode=fcitx::Key::keySymToUnicode(sym);
+            if(unicode>=0x20&&unicode!=0x7f){
+                ic->commitString(fcitx::utf8::UCS4ToUTF8(unicode));
+                englishKeys_.insert(keycode);
+                event.filterAndAccept();return;
+            }
+            return;
+        }
         // Normalized Fcitx keys fold Shift+A to a; the engine needs the actual
         // character after layout conversion, including case and shifted symbols.
         auto sym=event.rawKey().sym();auto unicode=fcitx::Key::keySymToUnicode(sym);
@@ -245,6 +285,14 @@ public:
     }
 private:
     friend class Word;
+    void setEnglish(bool on,fcitx::InputContext *ic,bool restoreEngine){
+        english_=on;
+        englishKeys_.clear();
+        if(restoreEngine){try{request("C");}catch(const std::exception &){}}
+        modeAction_.setShortText(on?"英":"中");
+        modeAction_.setLongText(on?"豆包：英文（Shift 切换）":"豆包：中文（Shift 切换）");
+        if(ic)ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
+    }
     static bool sensitive(fcitx::InputContext *ic){return !ic||ic->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);}
     void clear(fcitx::InputContext *ic){generation_++;ic->inputPanel().reset();ic->updatePreedit();ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);}
     bool transact(fcitx::InputContext *ic,const std::string &command){
@@ -275,13 +323,13 @@ private:
         }
     }
     fcitx::Instance *instance_;
-    fcitx::SimpleAction settingsAction_;
-    fcitx::ScopedConnection settingsConnection_;
+    fcitx::SimpleAction modeAction_,settingsAction_;
+    fcitx::ScopedConnection modeConnection_,settingsConnection_;
     std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>> listeners_;
     fcitx::TrackableObjectReference<fcitx::InputContext> target_;
-    bool shiftDown_=false,shiftUsed_=false;
+    bool shiftDown_=false,shiftUsed_=false,shiftForwarded_=false,english_=false;
     unsigned generation_=0;
-    std::unordered_set<unsigned> pagingKeys_;
+    std::unordered_set<unsigned> pagingKeys_,englishKeys_;
 };
 void Word::select(fcitx::InputContext *ic)const{engine_->choose(ic,index_,generation_);}
 class Factory:public fcitx::AddonFactory{public:fcitx::AddonInstance *create(fcitx::AddonManager *m)override{return new Engine(m->instance());}};
