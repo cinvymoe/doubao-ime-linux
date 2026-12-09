@@ -8,10 +8,11 @@ typedef int (*Up)(const char *,unsigned int);
 typedef int (*Comp)(const char *,char *,int,int *);
 typedef int (*Commit)(const char *,char *,int);
 typedef int (*Candidates)(const char *,char *,int,int *,int *,int *);
+typedef int (*State)(const char *,int,int *);
 static const char *endpoint="\\\\.\\pipe\\ObricIme\\oime-server";
 static HANDLE input,output;
 static char preedit[65536],candidates[65536],commit[65536],line[256],number[256];
-static Down down;static Up up;static Comp getcomp;static Commit getcommit;static Candidates getcands;
+static Down down;static Up up;static Comp getcomp;static Commit getcommit;static Candidates getcands;static State getstate;
 static int selected,previous,next,cursor,candidate_size;
 static void write(const char *s){DWORD n;WriteFile(output,s,lstrlenA(s),&n,0);}
 static void quoted(const char *s){
@@ -54,7 +55,8 @@ void mainCRTStartup(void){
     down=(Down)GetProcAddress(dll,"RpcPipe_KeyDown");up=(Up)GetProcAddress(dll,"RpcPipe_KeyUp");
     getcomp=(Comp)GetProcAddress(dll,"RpcPipe_GetCompTextUtf8");getcommit=(Commit)GetProcAddress(dll,"RpcPipe_GetCommitTextUtf8");
     getcands=(Candidates)GetProcAddress(dll,"RpcPipe_GetCandidateListUtf8");
-    if(!down||!up||!getcomp||!getcommit||!getcands)ExitProcess(3);
+    getstate=(State)GetProcAddress(dll,"RpcPipe_GetInputState");
+    if(!down||!up||!getcomp||!getcommit||!getcands||!getstate)ExitProcess(3);
     ensure();
     for(int i=0;i<150;i++){if(WaitNamedPipeA(endpoint,100))break;Sleep(100);}
     focus(endpoint,"fcitx5-doubao");show(endpoint,0);key(VK_ESCAPE);snapshot();
@@ -76,6 +78,11 @@ void mainCRTStartup(void){
                 if(selected==old)break;
             }
             result=selected==(int)target?key(VK_SPACE):-2;
+        }else if(line[0]=='G'){
+            unsigned kind=parse(&p);int state=-1;
+            int ok=getstate(endpoint,(int)kind,&state);
+            wsprintfA(number,"{\"result\":%d,\"state\":%d}\n",ok,state);
+            write(number);continue;
         }else if(line[0]=='Q'){out(endpoint);ExitProcess(0);}
         else result=-3;
         snapshot();report(result);

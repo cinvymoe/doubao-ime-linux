@@ -36,20 +36,18 @@ def response(timeout=1):
     line,_,rest=pending.partition(b'\n');pending[:]=rest
     return json.loads(line)
 
-engine_english=False
 EMPTY_PAYLOAD={'result':0,'cursor':0,'selected':0,'has_prev':0,'has_next':0,
                'preedit':'','candidates':'','commit':''}
 
 def transact(command):
-    global engine_english
     host.stdin.write((command+'\n').encode());host.stdin.flush()
-    payload=response()
-    # Shift is the engine's language-switch key. A Shift release can toggle
-    # the mode even without committing text, so track the release rather than
-    # only looking for a non-empty commit.
-    if command in ('K 160 1','K 161 1'):
-        engine_english=not engine_english
-    return payload
+    return response()
+
+def engine_chinese():
+    # Ask the engine for its real mode instead of tracking Shift locally:
+    # Shift only toggles when the engine processes it, so a local counter
+    # desynchronizes after lost or replayed key events.
+    return transact('G 1').get('state')==1
 
 server=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
 running=True
@@ -86,14 +84,13 @@ try:
             except (UnicodeDecodeError,TimeoutError,ConnectionError):
                 continue
             import re
-            if not re.fullmatch(r'(F|R|C|K (?:[0-9]{1,5}) [01]|S (?:[0-9]{1,2}))',text):continue
+            if not re.fullmatch(r'(F|R|C|G [0-9]|K (?:[0-9]{1,5}) [01]|S (?:[0-9]{1,2}))',text):continue
             if text == 'C':
-                if engine_english:
+                if engine_chinese():
+                    payload=dict(EMPTY_PAYLOAD)
+                else:
                     transact('K 160 0')
                     payload=transact('K 160 1')
-                    engine_english=False
-                else:
-                    payload=dict(EMPTY_PAYLOAD)
             else:
                 payload=transact(text)
             try:client.sendall((json.dumps(payload,ensure_ascii=False)+'\n').encode())

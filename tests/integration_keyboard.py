@@ -73,6 +73,12 @@ def main():
         state=call('K 27 0');check('Escape clears composition',not state['preedit'] and not state['commit'])
         type_text('ni');call('R');state=call('F')
         check('new focus drops previous composition',not state['preedit'] and not state['commit'])
+        call('C');state=type_text('nihao')
+        check('C leaves a Chinese engine unchanged',state['preedit']=="ni'hao",state=state)
+        call('K 27 0');call('K 27 1')
+        call('K 160 0');call('K 160 1');call('C');state=type_text('nihao')
+        check('C restores an English engine',state['preedit']=="ni'hao",state=state)
+        call('K 27 0');call('K 27 1')
     finally:
         broker.terminate()
         try:broker.wait(8)

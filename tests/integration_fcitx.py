@@ -156,6 +156,17 @@ def sequence():
         for char in 'nihao':key(ord(char));yield 150
         key(32);yield 400
         check('Chinese input works after returning via Shift',fields[0].get_text()=='你好')
+        # The bar/hotkey path must repair the engine too, not just Shift-tap.
+        fields[0].set_text('')
+        for char in 'hello':key(ord(char));yield 100
+        edge(0xffe1,True);yield 50;edge(0xffe1,False);yield 500
+        check('engine is English behind the English keyboard',
+              subprocess.run(['fcitx5-remote','-n'],capture_output=True,text=True).stdout.strip()=='keyboard-us')
+        subprocess.run(['fcitx5-remote','-s','doubao'],check=True);yield 400
+        fields[0].grab_focus();yield 200
+        for char in 'nihao':key(ord(char));yield 150
+        key(32);yield 400
+        check('switching back with the hotkey restores Chinese',fields[0].get_text()=='你好')
         fields[0].set_text('你好');fields[0].set_position(-1)
     if args.mock_engine:
         fields[0].set_text('')
