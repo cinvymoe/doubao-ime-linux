@@ -44,8 +44,11 @@ def transact(command):
     global engine_english
     host.stdin.write((command+'\n').encode());host.stdin.flush()
     payload=response()
-    if command in ('K 160 1','K 161 1') and payload.get('commit'):
-        engine_english=True
+    # Shift is the engine's language-switch key. A Shift release can toggle
+    # the mode even without committing text, so track the release rather than
+    # only looking for a non-empty commit.
+    if command in ('K 160 1','K 161 1'):
+        engine_english=not engine_english
     return payload
 
 server=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
